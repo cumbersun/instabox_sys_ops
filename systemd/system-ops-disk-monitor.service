@@ -1,0 +1,10 @@
+[Unit]
+Description=System Ops Disk Space Monitor (auto-cleanup <2GiB + Lark alert)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment="PATH=/data/home/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=-%h/.config/shiphelm/lark-notify.env
+ExecStart=/usr/bin/python3 /data/home/system_ops/disk_monitor.py
+Nice=10

@@ -33,22 +33,34 @@
 
 ---
 
-## 3. 定时自动清理机制
+## 3. 定时自动清理与监测告警机制
 
-- **执行周期**：每 2 天 **UTC+8 凌晨 04:00**（等价于 `*-*-01/2 20:00:00 UTC`，无夏令时偏移）
-- **调度方式**：`systemd --user` 定时器
-  - 仓库内模板：`systemd/system-ops-disk-cleanup.service`、`systemd/system-ops-disk-cleanup.timer`
-  - 本机生效路径：`~/.config/systemd/user/system-ops-disk-cleanup.{service,timer}`
+本机部署了两套互补的 `systemd --user` 定时任务：
+
+### 3.1 定时保洁（每 2 天 UTC+8 凌晨 04:00）
+- **调度周期**：`*-*-01/2 20:00:00 UTC`（即每 2 天 UTC+8 04:00，无夏令时偏移）
+- **模板与生效路径**：`systemd/system-ops-disk-cleanup.{service,timer}` → `~/.config/systemd/user/`
 - **执行脚本**：[disk_cleanup.sh](file:///data/home/system_ops/disk_cleanup.sh)
-- **日志目录**：`/data/home/system_ops/logs/disk_cleanup_YYYYMMDD.log`（自动保留最近 30 天）
+- **日志目录**：`/data/home/system_ops/logs/disk_cleanup_YYYYMMDD.log`（保留最近 30 天）
+
+### 3.2 定时监测与 Lark 告警（每 15 分钟）
+- **调度周期**：每 **15 分钟**巡检一次（`system-ops-disk-monitor.timer`）
+- **执行脚本**：[disk_monitor.py](file:///data/home/system_ops/disk_monitor.py)
+- **触发规则**：
+  1. 监测 `/data` 与 `/` 可用空间是否 `< 2 GiB`，以及 `/tmp`（985M tmpfs）可用空间是否 `< 150 MiB`；
+  2. 一旦任一分区低于阈值，自动调用 [disk_cleanup.sh](file:///data/home/system_ops/disk_cleanup.sh) 执行零风险清理；
+  3. 清理后复检：若恢复健康则静默记录 `[RECOVERED]`；**若仍低于阈值，立即通过 Lark 机器人发送告警通知**（附各分区状态与 `/data/home` Top 5 占用）。
+- **Lark 能力复用**：直接复用 ShipHelm 既有配置 `~/.config/shiphelm/lark-notify.env`（`LARK_WEBHOOK_URL`）及 `/data/home/shiphelm/scripts/shiphelm/lark-notify.py` 的 `send()` 方法（含标准库回退），内置 **4 小时冷却防刷屏**（空间继续恶化 >20% 时提前补发）。
+- **日志目录**：`/data/home/system_ops/logs/disk_monitor_YYYYMMDD.log`（保留最近 30 天）
 
 ### 新机器 / 重装一键部署定时任务
 ```bash
-chmod +x ~/system_ops/disk_cleanup.sh ~/system_ops/disk_audit.sh
+chmod +x ~/system_ops/disk_cleanup.sh ~/system_ops/disk_audit.sh ~/system_ops/disk_monitor.py
 mkdir -p ~/.config/systemd/user
 cp ~/system_ops/systemd/system-ops-disk-cleanup.{service,timer} ~/.config/systemd/user/
+cp ~/system_ops/systemd/system-ops-disk-monitor.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now system-ops-disk-cleanup.timer
+systemctl --user enable --now system-ops-disk-cleanup.timer system-ops-disk-monitor.timer
 ```
 
 ### 自动清理范围（仅限零风险纯缓存与过期临时文件）
@@ -67,16 +79,18 @@ systemctl --user enable --now system-ops-disk-cleanup.timer
 
 ### 查看定时器状态与下次执行时间
 ```bash
-systemctl --user status system-ops-disk-cleanup.timer
-systemctl --user list-timers system-ops-disk-cleanup.timer
+systemctl --user list-timers 'system-ops-*'
 ```
 
 ### 手动演练（Dry-Run，不删文件）与手动触发
 ```bash
 ~/system_ops/disk_cleanup.sh --dry-run
 ~/system_ops/disk_cleanup.sh
-# 或通过 systemd 手动触发一次
-systemctl --user start system-ops-disk-cleanup.service
+# 监测告警演练（正常路径 / 模拟低于阈值触发清理与告警文案）
+~/system_ops/disk_monitor.py --dry-run
+~/system_ops/disk_monitor.py --dry-run --min-free-gb 100
+# 发送一条真实的 Lark 连通性测试告警
+~/system_ops/disk_monitor.py --test-alert
 ```
 
 ### 查看清理日志

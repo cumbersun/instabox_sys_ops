@@ -183,14 +183,14 @@ fi
 # 7. 系统 / 分区缓存 (/var/tmp 遗留、systemd journal、apt 缓存)
 log "INFO" "--- Step 7: Root (/) temp files, journal vacuum & apt cache ---"
 if sudo -n true 2>/dev/null; then
-  # /var/tmp 下超过 48h 的 shiphelm-* 遗留目录/日志
+  # /var/tmp 下超过 48h 的 shiphelm-* 遗留目录/日志（排除 with-build-space.py 维护的 shiphelm-build-*）
   while IFS= read -r -d '' target; do
     if [ "${DRY_RUN}" = true ]; then
       log "DRY-RUN" "Would sudo remove (>48h): ${target}"
     else
       sudo rm -rf "${target}" && log "OK" "Removed via sudo: ${target}" || log "WARN" "Failed sudo remove: ${target}"
     fi
-  done < <(find /var/tmp -mindepth 1 -maxdepth 1 -name 'shiphelm-*' -mmin +2880 -print0 2>/dev/null)
+  done < <(find /var/tmp -mindepth 1 -maxdepth 1 -name 'shiphelm-*' ! -name 'shiphelm-build-*' -mmin +2880 -print0 2>/dev/null)
 
   run_action "journalctl --vacuum-size=50M" sudo journalctl --vacuum-size=50M
   run_action "apt-get clean" sudo apt-get clean

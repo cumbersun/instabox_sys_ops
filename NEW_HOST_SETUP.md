@@ -20,6 +20,7 @@
 | **`shiphelm-lark-notify.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会导致飞书群重复刷通知 |
 | **`shiphelm-arch-evolve.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会创建重复优化分支 |
 | **`dispatch_webhook.py` (`:9879`)** | ✅ 开启 | ❌ **禁止开启** | Cloudflare Worker 单点回调主控机即可 |
+| **Cloudflare Worker (`instabox-keepalive`)** | ✅ 托管保活（`#1`） | ✅ 复用同 Worker（`#2`）或新建 | 见第 3 节步骤 6；复用时注意 `INSTABOX_MACHINE` 继承与 Webhook 联动 |
 
 ---
 
@@ -39,8 +40,53 @@
 
 ### 2.2 并行开发数据隔离（强烈建议）
 两台主机同时跑后端服务、`go test` 或数据库迁移时，共用同一个库/Redis DB 会互相覆盖表结构与测试数据：
-- **Postgres**：在主机 A 的 Postgres 中为主机 B 创建**独立数据库**（例如 `shiphelm_dev2`），主机 B 的 `.env` 连接该库。
+- **Postgres**：在主机 A 的 Postgres 中为主机 B 创建**独立数据库**（例如 `shiphelm_dev2`），主机 B 连接该库。
 - **Redis**：主机 B 使用**独立 DB 编号**（例如 `REDIS_DB=1`，主机 A 用 `0`），避免 `FLUSHDB` 或缓存键互相污染。
+
+### 2.3 并行开发机配置永久环境变量（连接主机 A 的 PG / Redis）
+在主机 B 上将连接主机 A 的数据库/Redis 用户名、密码写入权限隔离的 `~/.config/db.env`（放在 `~/.config/` 根目录便于多项目共用；默认变量名与 ShipHelm `apps/backend/etc/shiphelm-oss.yaml` 对齐），再分别挂载到 Bash 与 `systemd --user`：
+
+1. **写入受保护的环境文件（`chmod 600`，严禁提交到任何 Git 仓库）**：
+   ```bash
+   mkdir -p ~/.config
+   cat > ~/.config/db.env <<'EOF'
+   # PostgreSQL（直连主机 A 端点或本地 SSH 隧道 127.0.0.1）
+   POSTGRES_HOST=127.0.0.1
+   POSTGRES_PORT=5432
+   POSTGRES_DB=shiphelm_dev2
+   POSTGRES_USER=<你的PG用户名>
+   POSTGRES_PASSWORD=<你的PG密码>
+
+   # Redis（主机 B 建议使用独立 REDIS_DB=1）
+   REDIS_HOST=127.0.0.1
+   REDIS_PORT=6379
+   REDIS_DB=1
+   REDIS_USER=<你的Redis用户名，无ACL留空>
+   REDIS_PASS=<你的Redis密码>
+   REDIS_KEY=shiphelm
+   EOF
+   chmod 600 ~/.config/db.env
+   ```
+2. **让交互式终端永久自动加载（`~/.bashrc`）**：
+   ```bash
+   grep -q '\.config/db\.env' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
+
+   # Shared PG / Redis env (multi-project)
+   if [ -f "$HOME/.config/db.env" ]; then
+     set -a
+     . "$HOME/.config/db.env"
+     set +a
+   fi
+   EOF
+   source ~/.bashrc
+   ```
+3. **（按需）让 `systemd --user` 服务永久生效**：
+   - 在目标 `~/.config/systemd/user/<service>.service` 的 `[Service]` 段添加 `EnvironmentFile=%h/.config/db.env`，然后 `systemctl --user daemon-reload && systemctl --user restart <service>`；
+   - 若希望所有 user service 共享，可同步一份到 `~/.config/environment.d/99-db.conf`（同样 `chmod 600`，不含 `export`），再执行 `systemctl --user daemon-reload`。
+4. **脱敏验收**：
+   ```bash
+   env | grep -E '^(POSTGRES|REDIS)_' | sed 's/=.*/=***/'
+   ```
 
 ---
 
@@ -127,6 +173,33 @@ git clone git@github.com:cumbersun/instabox_sys_ops.git /data/home/system_ops
    ~/system_ops/disk_audit.sh
    ~/system_ops/disk_monitor.py --test-alert
    ```
+
+### 步骤 6：接入 Cloudflare Worker 自动保活与定时唤醒（InstaBox Keepalive）
+
+InstaBox Free 机器默认空闲 30 分钟自动休眠且存在 8 小时运行上限冷却。新主机接入保活有**两种方案**（基于主控机现有 `pingmike2/instabox-keepalive` Worker，详见 ShipHelm `docs/automation/github-cloudflare-instabox-setup.md`）：
+
+1. **方案选型**：
+   - **方案 A：复用主控机现有 Cloudflare Worker（当前采用，适合 24×7 同策略保活）**
+     - **同 InstaBox 账号**：若全局 `INSTABOX_MACHINE` 留空，新机器自动纳入保活；若之前填了单台机器名，则改为逗号分隔（如 `mydev,dev-child`）或留空。
+     - **不同 InstaBox 账号**：在 Cloudflare Dashboard → 该 Worker → **Settings → Variables and Secrets** 新增 Secret **`INSTABOX_API_KEY_2`**（`instabox-keepalive` 原生按 `_2` 后缀识别多账号），点 **Deploy** 即可，无需改动 `worker.js`。
+     - **避坑（`INSTABOX_MACHINE` 继承）**：若全局 `INSTABOX_MACHINE` 留空，各账号会自动保活各自名下全部机器；若之前填了 1 号账号的单台机器名，2 号账号会继承该过滤条件导致匹配不到机器，须拆分为 `INSTABOX_MACHINE` + `INSTABOX_MACHINE_2` 或留空。
+   - **方案 B：新建独立 Cloudflare Worker（适合独立项目 / 自定义定时唤起时段）**
+     - 新建一个 Worker，直接部署原版 `pingmike2/instabox-keepalive` 的 `worker/worker.js`（无需 ShipHelm Webhook 改造代码），配置 `INSTABOX_API_KEY`、`INSTABOX_AUTO_RESUME=1`、`INSTABOX_LEASE_TTL=900`、`TOKEN` 及独立 Cron，与主控机完全隔离。
+
+2. **查看机器名与状态验收**：
+   - 查看机器名：登录 `https://dashboard.instabox.sh`、在目标机查看 `~/MACHINE.md` / `hostname`，或用 CLI 查询：
+     ```bash
+     INSTABOX_API_KEY="<你的API Key>" instabox ls
+     ```
+   - 验收 Worker 保活状态（`token` 为 Worker 环境变量 **`TOKEN`**，不是 `INSTABOX_API_KEY`；未配 `TOKEN` 可省去该参数）：
+     ```bash
+     curl "https://<你的-worker-域名>/status?token=<你的TOKEN>&format=text"
+     ```
+     预期同时列出 `#1`、`#2` 机器且均为 `ok running` 及剩余运行上限倒计时（例如 `[#1] mydev ok running ...`、`[#2] dev-child ok running ...`）。
+
+3. **（按需备选）复用方案下的 ShipHelm Webhook 联动说明**：
+   - 方案 A 默认**不做机器过滤**：2 号机器唤醒/轮转时可能顺带触发一次 ShipHelm 的 MultiCA Dispatcher 巡检（由 MultiCA 侧去重与空队列保护兜底），ShipHelm 收到 `task-todo` 时也会顺带唤醒所有已配账号。
+   - 若后续需要消除跨机联动，可在 Worker 新增 Variable `SHIPHELM_ACCOUNT=1`（及可选 `SHIPHELM_MACHINE=mydev`），在 `worker.js` 的 `handleGitHubWebhook` 与 `maybeSweepBacklog` 中按 `a.account` / `m.account` 与 `m.machine` 做过滤，或直接切换为方案 B。
 
 ---
 

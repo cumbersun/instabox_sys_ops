@@ -1,0 +1,3 @@
+logs/
+.disk_cleanup.lock
+*.log

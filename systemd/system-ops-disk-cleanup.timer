@@ -1,0 +1,10 @@
+[Unit]
+Description=Run System Ops Disk Cleanup every 2 days at 04:00 UTC+8 (20:00 UTC)
+
+[Timer]
+OnCalendar=*-*-01/2 20:00:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

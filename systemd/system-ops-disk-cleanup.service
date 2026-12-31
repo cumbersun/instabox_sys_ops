@@ -1,0 +1,9 @@
+[Unit]
+Description=System Ops Scheduled Disk Cleanup (safe caches and stale temp files)
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=/data/home/system_ops/disk_cleanup.sh
+Nice=10
+IOSchedulingClass=idle

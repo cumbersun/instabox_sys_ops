@@ -1,0 +1,128 @@
+# 新云主机搭建与多机并行开发指南
+
+本文档面向**两台（或多台）同配置 InstaBox 云主机同时在线、并行开发**的场景（主机 A 为主控机，主机 B 为并行开发机）。
+
+- **参考硬件与模板**：InstaBox `agent-browser@2026-12-17.t48ed459b`（Debian 13 trixie，4 vCPU / 8 GiB RAM / 16 GiB `/` / 20 GiB `/data`）
+- **架构原则**：**主控机负责单点自动化与共享数据库；并行开发机聚焦编码、独立测试与本机磁盘保洁**。
+
+---
+
+## 1. 主控机 vs 并行开发机职责划分（核心防冲突矩阵）
+
+| 组件 / 服务 | 主控机（主机 A） | 并行开发机（主机 B） | 并行冲突说明 |
+| :--- | :---: | :---: | :--- |
+| **Docker（Postgres + Redis）** | ✅ 运行并发布端口 | ❌ **不重装**，直接复用主机 A | 见第 2 节：需做库/DB 隔离与安全转发 |
+| **`system-ops-disk-cleanup.timer`** | ✅ 开启 | ✅ 开启 | 各自管本机磁盘（每 2 天 UTC+8 04:00） |
+| **`system-ops-disk-monitor.timer`** | ✅ 开启 | ✅ 开启 | 可共用同一个飞书 Webhook，告警自带主机名区分 |
+| **`claude-to-im`（飞书桥接）** | ✅ 运行（应用 A） | ⚠️ 按需（**必须新建独立应用 B**） | **严禁两台共用同一个飞书 App ID/Secret**，长连接会互踢 |
+| **`multica-daemon` + `multica-gc`** | ✅ 开启 | ⚠️ 按需（**必须独立 `daemon.id`**） | 克隆机必须删 `~/.multica/daemon.id` 重注册；注意共享 AI 额度 |
+| **`shiphelm-automerge.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会导致并发合入冲突与重复评论 |
+| **`shiphelm-lark-notify.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会导致飞书群重复刷通知 |
+| **`shiphelm-arch-evolve.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会创建重复优化分支 |
+| **`dispatch_webhook.py` (`:9879`)** | ✅ 开启 | ❌ **禁止开启** | Cloudflare Worker 单点回调主控机即可 |
+
+---
+
+## 2. 数据库与 Redis 复用方案（新机无需重装 Docker）
+
+主机 A 当前运行 `shiphelm-postgres-1`（`127.0.0.1:5432`）和 `shiphelm-redis-1`（`127.0.0.1:6379`）。主机 B 直接复用主机 A 的服务，**无需在主机 B 上重新部署数据库容器**。
+
+### 2.1 连接方式与安全建议
+- **首选方案（SSH 隧道，零公网暴露）**：在主机 B 通过 SSH 端口转发映射主机 A 的 `5432`/`6379` 到本机 `127.0.0.1`，应用配置几乎零改动且通信全程加密。
+- **端口发布方案**：若直接发布主机 A 的数据库/Redis 端口，**严禁无密码裸奔**——必须配置强密码与私有访问控制，并仅允许预期来源连接。
+
+### 2.2 并行开发数据隔离（强烈建议）
+两台主机同时跑后端服务、`go test` 或数据库迁移时，共用同一个库/Redis DB 会互相覆盖表结构与测试数据：
+- **Postgres**：在主机 A 的 Postgres 中为主机 B 创建**独立数据库**（例如 `shiphelm_dev2`），主机 B 的 `.env` 连接该库。
+- **Redis**：主机 B 使用**独立 DB 编号**（例如 `REDIS_DB=1`，主机 A 用 `0`），避免 `FLUSHDB` 或缓存键互相污染。
+
+---
+
+## 3. 新主机（并行开发机）分步搭建清单
+
+> **快捷方式**：若是同一 InstaBox 账号，可先用 `instabox fork` 或快照克隆，再跳至「克隆后必做去重项」；若是全新空机，按以下步骤执行。
+
+### 步骤 1：基础系统与常驻权限
+1. 确认 `/data/swapfile`（3 GiB Swap）已启用（`swapon --show`），防止 8G 内存构建 OOM。
+2. 开启用户级 systemd 常驻：
+   ```bash
+   sudo loginctl enable-linger "$USER"
+   ```
+3. （按需）通过 `nvm` 仅安装当前标准版本 Node `v26.15.1`，不保留多余旧版本。
+
+### 步骤 2：身份认证与 CLI 工具
+1. **Git / GitHub**：
+   - 配置 `~/.gitconfig`（`user.name`、`user.email`）
+   - **独立生成本机 SSH Key**（`ssh-keygen -t ed25519`）并添加到 GitHub（便于单机吊销）
+   - 登录 GitHub CLI：`gh auth login && gh auth setup-git`
+2. **安装扩展 CLI**：`agy`（`~/.local/bin/agy`）、`multica`（按需）、`magpie`（按需）。
+3. **登录各 AI 工具**：`claude`、`codex`、`opencode`、`agy`。
+
+### 步骤 3：拉取核心代码仓库
+```bash
+mkdir -p /data/workspace
+git clone git@github.com:cumbersun/shiphelm.git /data/home/shiphelm
+git clone git@github.com:cumbersun/instabox_sys_ops.git /data/home/system_ops
+# 按需克隆 familyup 等其他项目
+```
+- 遵守仓库规范：`/data/home/shiphelm` 始终保持在 `main` 分支，所有开发在 `/data/workspace/<task-id>` 中通过 `git worktree` 进行。
+- 按 [docs/instabox-dev-setup.md](file:///data/home/shiphelm/docs/instabox-dev-setup.md) 安装项目依赖，并将 `.env` 中的 Postgres / Redis 指向主机 A 发布的地址与独立库/DB。
+
+### 步骤 4：部署 `claude-to-im`（按需，注意版本与独立应用）
+- **安装版本要求**：
+  - 上游仓库：`https://github.com/op7418/Claude-to-IM-skill.git`（基线 commit `536908f`，`v0.1.0`）
+  - **必须包含 PR #120 修复**（分支 `cumbersun/Claude-to-IM-skill:fix/lark-codex-setup`，或等待 PR #120 合入上游 `main`）：
+    1. 将 `package.json` 中 `@openai/codex-sdk` 从 `^0.110.0` 升级为 **`^0.180.0`**（匹配本机 `codex-cli 0.180.0`）；
+    2. 兼容完整 URL 与简写域名映射。
+  - **仅安装单一目录**：`/data/home/.codex/skills/claude-to-im`（禁止重复克隆大写副本或放进业务仓库）。
+- **独立飞书应用硬要求**：
+  - 在飞书开放平台为新主机**新建独立的机器人应用**（建议按主机名命名区分，如 `DevBox-B`），获取独立的 `App ID` / `App Secret`。
+  - 写入 `~/.claude-to-im/config.env`（`chmod 600`）：
+    ```env
+    CTI_RUNTIME=codex
+    CTI_ENABLED_CHANNELS=feishu
+    CTI_FEISHU_DOMAIN=lark
+    CTI_FEISHU_APP_ID=<本机独立 App ID>
+    CTI_FEISHU_APP_SECRET=<本机独立 App Secret>
+    ```
+  - 编译 `dist/daemon.mjs` 后启动，检查 `~/.claude-to-im/runtime/status.json` 中 `"running": true`。
+
+### 步骤 5：部署 `instabox_sys_ops` 磁盘保洁与监测告警
+1. 配置飞书告警 Webhook（可与主控机共用同一个运维群机器人，告警消息自带主机名区分）：
+   ```bash
+   mkdir -p ~/.config/shiphelm
+   chmod 700 ~/.config/shiphelm
+   # 写入 LARK_WEBHOOK_URL=https://...
+   chmod 600 ~/.config/shiphelm/lark-notify.env
+   ```
+2. 一键启用定时清理（每 2 天 UTC+8 04:00）与定时监测（每 15 分钟，<2G 自动清理，仍不足发飞书告警）：
+   ```bash
+   chmod +x ~/system_ops/disk_cleanup.sh ~/system_ops/disk_audit.sh ~/system_ops/disk_monitor.py
+   mkdir -p ~/.config/systemd/user
+   cp ~/system_ops/systemd/system-ops-disk-cleanup.{service,timer} ~/.config/systemd/user/
+   cp ~/system_ops/systemd/system-ops-disk-monitor.{service,timer} ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now system-ops-disk-cleanup.timer system-ops-disk-monitor.timer
+   ```
+3. 验收：
+   ```bash
+   ~/system_ops/disk_audit.sh
+   ~/system_ops/disk_monitor.py --test-alert
+   ```
+
+---
+
+## 4. 并行开发其他关键注意事项
+
+1. **若通过 InstaBox 快照/Fork 克隆新机，开机后必做去重**：
+   - 立即停用并禁用主机 B 上的单点自动化：`systemctl --user disable --now shiphelm-automerge.timer shiphelm-lark-notify.timer shiphelm-arch-evolve.timer`
+   - 立即停止克隆过来的 `claude-to-im` 进程，替换为新飞书应用凭据后再启动
+   - 若启用 `multica-daemon`，先删除 `~/.multica/daemon.id` 再重启，让其注册为独立节点
+   - 删除克隆过来的 `~/.shiphelm-gateway` 设备凭据，如使用 `local-gateway` 需重新绑定新设备
+2. **共享 AI 订阅 / API 额度节流**：
+   - 两台主机登录同一套 Claude / Codex / Gemini 账号并行跑 Agent 时，**共享同一份 5 小时滚动配额 / RPM 限流**；建议控制两台机器的总并发 Agent 数，避免同时触发限流。
+3. **Git 泳道与高竞争文件协调**：
+   - 两台主机不要在各自 worktree 中同时修改高竞争共享文件（`routes.go`、`service_context.go`、`go.mod`/`go.sum`、`pnpm-lock.yaml`、SQL 迁移清单），避免频繁 rebase 冲突。
+   - 跨机接力任务时，先 `git push` 工作分支，再在另一台主机 `git fetch` 拉取。
+4. **本地测试端口与公开链接**：
+   - 如需对外预览 Web/API，使用 `instabox-port publish <port>` 生成各自独立的预览域名；调试结束后及时 `instabox-port unpublish <port>`。

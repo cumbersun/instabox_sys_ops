@@ -2,6 +2,8 @@
 
 本手册基于 2026-12-31 全盘深度体检与治理实践沉淀，面向当前主机（`/dev/vda` 16G 根分区、`/dev/vdb` 20G `/data` 分区、`985M` `/tmp` tmpfs）的日常磁盘巡检、自动清理与紧急排障。
 
+> **多机并行开发搭建**：如需在另一台同配置主机并行搭建环境（复用当前主机 Docker 数据库、独立 `claude-to-im` 应用及防冲突矩阵），请参阅 [NEW_HOST_SETUP.md](file:///data/home/system_ops/NEW_HOST_SETUP.md)。
+
 ---
 
 ## 1. 分区架构与告警阈值

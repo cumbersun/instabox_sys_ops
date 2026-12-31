@@ -93,7 +93,17 @@ git clone git@github.com:cumbersun/instabox_sys_ops.git /data/home/system_ops
     CTI_FEISHU_APP_ID=<本机独立 App ID>
     CTI_FEISHU_APP_SECRET=<本机独立 App Secret>
     ```
-  - 编译 `dist/daemon.mjs` 后启动，检查 `~/.claude-to-im/runtime/status.json` 中 `"running": true`。
+  - 编译 `dist/daemon.mjs` 后，配置为 `systemd --user` 开机自启（依赖已开启 `Linger=yes`，冷重启或异常退出均可自动拉起，避免手工 `daemon.sh start` 丢进程）：
+    ```bash
+    mkdir -p ~/.config/systemd/user
+    cp ~/system_ops/systemd/claude-to-im.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now claude-to-im.service
+    # 验收
+    systemctl --user status claude-to-im.service --no-pager
+    cat ~/.claude-to-im/runtime/status.json
+    ```
+    日常启停/查看日志使用 `systemctl --user restart|stop claude-to-im.service` 与 `journalctl --user -u claude-to-im.service -n 50 --no-pager`（应用日志仍在 `~/.claude-to-im/logs/bridge.log`）。
 
 ### 步骤 5：部署 `instabox_sys_ops` 磁盘保洁与监测告警
 1. 配置飞书告警 Webhook（可与主控机共用同一个运维群机器人，告警消息自带主机名区分）：
@@ -124,7 +134,7 @@ git clone git@github.com:cumbersun/instabox_sys_ops.git /data/home/system_ops
 
 1. **若通过 InstaBox 快照/Fork 克隆新机，开机后必做去重**：
    - 立即停用并禁用主机 B 上的单点自动化：`systemctl --user disable --now shiphelm-automerge.timer shiphelm-lark-notify.timer shiphelm-arch-evolve.timer`
-   - 立即停止克隆过来的 `claude-to-im` 进程，替换为新飞书应用凭据后再启动
+   - 立即停止克隆过来的 `claude-to-im` 服务（`systemctl --user stop claude-to-im.service` 及旧版手动进程），替换为新飞书应用凭据后再重启
    - 若启用 `multica-daemon`，先删除 `~/.multica/daemon.id` 再重启，让其注册为独立节点
    - 删除克隆过来的 `~/.shiphelm-gateway` 设备凭据，如使用 `local-gateway` 需重新绑定新设备
 2. **共享 AI 订阅 / API 额度节流**：

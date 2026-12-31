@@ -1,0 +1,21 @@
+[Unit]
+Description=Claude-to-IM Bridge Daemon (Feishu/Lark/IM to Codex/Claude)
+After=network-online.target
+ConditionPathExists=%h/.claude-to-im/config.env
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.codex/skills/claude-to-im
+Environment="PATH=/data/home/.local/bin:/usr/local/bin:/usr/bin:/bin:/opt/npm/bin:/data/home/go/bin:/data/home/.cargo/bin:/data/home/.bun/bin"
+Environment="NODE_PATH=/data/home/.local/lib/playwright/node_modules"
+Environment="TMPDIR=/data/tmp"
+Environment="INSTABOX_HEADLESS=1"
+EnvironmentFile=-%h/.claude-to-im/config.env
+ExecStart=/usr/local/bin/node /data/home/.codex/skills/claude-to-im/dist/daemon.mjs
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

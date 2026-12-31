@@ -26,15 +26,15 @@ swapon --show 2>/dev/null || true
 echo ""
 echo "=== 3. Top Consumers on /data (depth 2) ==="
 if sudo -n true 2>/dev/null; then
-  sudo du -xh --max-depth=2 /data 2>/dev/null | sort -hr | head -n 25
+  (sudo du -xh --max-depth=2 /data 2>/dev/null || true) | sort -hr | head -n 25
 else
-  du -xh --max-depth=2 /data 2>/dev/null | sort -hr | head -n 25
+  (du -xh --max-depth=2 /data 2>/dev/null || true) | sort -hr | head -n 25
 fi
 
 echo ""
 echo "=== 4. /tmp & /var/tmp Breakdown ==="
-du -xh --max-depth=1 /tmp 2>/dev/null | sort -hr | head -n 15
-du -xh --max-depth=1 /var/tmp 2>/dev/null | sort -hr | head -n 10
+(du -xh --max-depth=1 /tmp 2>/dev/null || true) | sort -hr | head -n 15
+(du -xh --max-depth=1 /var/tmp 2>/dev/null || true) | sort -hr | head -n 10
 
 echo ""
 echo "=== 5. Docker Usage ==="
@@ -78,5 +78,5 @@ else
 fi
 
 echo ""
-echo "=== 8. Scheduled Cleanup Timer Status ==="
-systemctl --user list-timers system-ops-disk-cleanup.timer --no-pager 2>/dev/null || true
+echo "=== 8. Scheduled Cleanup & Monitor Timer Status ==="
+systemctl --user list-timers 'system-ops-*' --no-pager 2>/dev/null || true

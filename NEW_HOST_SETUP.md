@@ -79,7 +79,9 @@ git clone git@github.com:cumbersun/instabox_sys_ops.git /data/home/system_ops
   - 上游仓库：`https://github.com/op7418/Claude-to-IM-skill.git`（基线 commit `536908f`，`v0.1.0`）
   - **必须包含 PR #120 修复**（分支 `cumbersun/Claude-to-IM-skill:fix/lark-codex-setup`，或等待 PR #120 合入上游 `main`）：
     1. 将 `package.json` 中 `@openai/codex-sdk` 从 `^0.110.0` 升级为 **`^0.180.0`**（匹配本机 `codex-cli 0.180.0`）；
-    2. 兼容完整 URL 与简写域名映射。
+    2. 兼容完整 URL 与简写域名映射；
+    3. 将 `claude-to-im` 依赖从本地相对路径 `file:../Claude-to-IM` 恢复为 `github:op7418/Claude-to-IM`（支持单目录独立安装）；
+    4. 在 `scripts/build.js` 的 ESM `banner` 中补充 `__filename` / `__dirname` 垫片，兼容 `@larksuiteoapi/node-sdk >= 1.75.0`（避免启动报 `ReferenceError: __dirname is not defined`）。
   - **仅安装单一目录**：`/data/home/.codex/skills/claude-to-im`（禁止重复克隆大写副本或放进业务仓库）。
 - **独立飞书应用硬要求**：
   - 在飞书开放平台为新主机**新建独立的机器人应用**（建议按主机名命名区分，如 `DevBox-B`），获取独立的 `App ID` / `App Secret`。

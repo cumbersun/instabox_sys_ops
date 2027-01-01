@@ -1,0 +1,35 @@
+# Cloudflare Worker configuration for instabox-keepalive + multi-project GitHub Webhook bridge.
+# PUBLIC REPO SAFETY: NEVER put secrets, tokens, webhook URLs, or private KV IDs in this file.
+# Configure all secrets in Cloudflare Dashboard -> Settings -> Variables and Secrets (or `wrangler secret put`).
+
+name = "instabox-keepalive"
+main = "worker.js"
+compatibility_date = "2026-10-20"
+# Preserve plaintext variables configured directly in the Cloudflare Dashboard across Git deploys.
+keep_vars = true
+
+# Renew Instabox leases every 5 minutes (TTL=900s > 300s cron interval).
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+# ── Instabox keepalive defaults ──────────────────────────────────────────────
+INSTABOX_MACHINE = ""
+INSTABOX_LEASE = "keepalive"
+INSTABOX_LEASE_TTL = "900"
+INSTABOX_LOG_MODE = "hourly"
+INSTABOX_AUTO_RESUME = "1"
+
+# ── Multi-project GitHub Webhook + 15m backlog sweep targets ─────────────────
+# ShipHelm (/webhook/github)
+GH_REPO = "cumbersun/shiphelm"
+SHIPHELM_INSTABOX_MACHINE = "mydev"
+
+# FamilyUp (/webhook/github/familyup)
+FAMILYUP_GH_REPO = "cumbersun/familyup"
+FAMILYUP_INSTABOX_MACHINE = "dev-child"
+
+# Optional KV namespace for /log (bind in Dashboard or local wrangler override; never commit private IDs):
+# [[kv_namespaces]]
+# binding = "LOG"
+# id = "<your-kv-namespace-id>"

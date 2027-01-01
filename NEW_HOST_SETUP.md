@@ -14,6 +14,7 @@
 | **Docker（Postgres + Redis）** | ✅ 运行并发布端口 | ❌ **不重装**，直接复用主机 A | 见第 2 节：需做库/DB 隔离与安全转发 |
 | **`system-ops-disk-cleanup.timer`** | ✅ 开启 | ✅ 开启 | 各自管本机磁盘（每 2 天 UTC+8 04:00） |
 | **`system-ops-disk-monitor.timer`** | ✅ 开启 | ✅ 开启 | 可共用同一个飞书 Webhook，告警自带主机名区分 |
+| **`system-ops-scheduled-hi.timer`** | ✅ 仅 mydev 开启 | ❌ 不部署 | 工作时段额度使用安排，见 [运维手册第 6 节](OPS_MANUAL.md#6-mydev-客户端定时触发) |
 | **`claude-to-im`（飞书桥接）** | ✅ 运行（应用 A） | ⚠️ 按需（**必须新建独立应用 B**） | **严禁两台共用同一个飞书 App ID/Secret**，长连接会互踢 |
 | **`multica-daemon` + `multica-gc`** | ✅ 开启 | ⚠️ 按需（**必须独立 `daemon.id`**） | 克隆机必须删 `~/.multica/daemon.id` 重注册；注意共享 AI 额度 |
 | **`magpie-gateway.service`（本地 `:3425` 网关）** | ⚠️ 按需 | ⚠️ 按需 | 仅监听本机 `127.0.0.1:3425`，无跨机冲突；OpenCode/Codex 走 `magpie` 时必须常驻，否则报 `ECONNREFUSED` |

@@ -145,3 +145,29 @@ sudo find /data -xdev -type f -size +50M -printf '%s\t%p\n' 2>/dev/null | sort -
 ```bash
 go clean -modcache
 ```
+
+## 6. mydev 客户端定时触发
+
+为尽量把账户已有的 token 额度留在工作时段使用，mydev 每天定时给本机的
+`codex` 和 `agy` 各发一次 `hi`。额度和刷新规则由各客户端的服务端决定，
+每次请求也可能消耗额度。
+
+默认按 UTC+8 在 **06:00、11:00、16:00、21:00** 触发。21:00 是当天最后一次，
+停机期间错过的触发不会补跑。此任务只部署在 mydev（主机名 `instabox-mydev`），
+新机和其他开发机无需启用。客户端使用 mydev 当前用户已有的登录状态。
+
+在仓库目录下预览、安装或更新定时器。自定义间隔支持 `h` 和 `m`，
+`--end` 是当天允许触发的最晚时间，默认 21:00。
+
+```bash
+./scheduled_hi.py show
+./scheduled_hi.py install
+./scheduled_hi.py install --clients agy --start 07:30 --interval 4h
+```
+
+查看下次触发时间和执行日志。
+
+```bash
+systemctl --user list-timers system-ops-scheduled-hi.timer
+journalctl --user -u system-ops-scheduled-hi.service -n 50
+```

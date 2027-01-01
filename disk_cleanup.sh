@@ -10,7 +10,7 @@
 #       /data/home/.local/share/opencode/** (含 opencode.db 与 snapshot)
 #   - /data/swapfile (活跃 Swap)
 #   - 运行中的 Docker 容器、镜像与数据卷 (shiphelm-postgres-1, shiphelm-redis-1)
-#   - 源码仓库 (/data/home/shiphelm, /data/home/familyup) 与任何 git worktree
+#   - 源码仓库 (/data/home/codes/shiphelm, /data/home/codes/familyup) 与任何 git worktree
 #   - 活跃运行中的 claude-to-im (/data/home/.codex/skills/claude-to-im, ~/.claude-to-im)
 #
 # 用法:
@@ -173,12 +173,34 @@ clean_cache_path "/data/home/.nvm/.cache"
 clean_cache_path "/data/home/.cache/chromium"
 clean_cache_path "/data/home/.codex/.tmp/plugins"
 
-# 6. Docker 闲置镜像与构建缓存 (仅清理 >48h 未使用的，不动运行中容器与数据卷)
-log "INFO" "--- Step 6: Docker unused images & build cache (>48h) ---"
+# 6. Docker 闲置镜像、构建缓存与超过 60 分钟的临时测试容器 (不动运行中持久化容器与数据卷)
+log "INFO" "--- Step 6: Docker unused images, build cache (>48h), and orphaned ephemeral test containers (>60m) ---"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  now_epoch="$(date +%s)"
+  while IFS=$'\t' read -r cid created_at; do
+    [[ -z "${cid:-}" ]] && continue
+    created_epoch="$(date -d "${created_at}" +%s 2>/dev/null || echo "${now_epoch}")"
+    if (( now_epoch - created_epoch > 3600 )); then
+      run_action "docker rm -f ephemeral ${cid}" docker rm -f "${cid}"
+    fi
+  done < <(docker ps -a --filter "label=familyup.ephemeral=true" --format '{{.ID}}\t{{.CreatedAt}}' 2>/dev/null || true)
   run_action "docker image prune -a -f --filter until=48h" docker image prune -a -f --filter "until=48h"
   run_action "docker builder prune -a -f --filter until=48h" docker builder prune -a -f --filter "until=48h"
 fi
+
+# 6b. FamilyUp hardlink node_modules cache LRU (keep newest 2 per layer)
+for nm_layer in "/data/tmp/familyup-nm-cache/root" "/data/tmp/familyup-nm-cache/mobile"; do
+  if [ -d "${nm_layer}" ]; then
+    mapfile -t nm_entries < <(find "${nm_layer}" -mindepth 1 -maxdepth 1 -type d ! -name '.building-*' -printf '%T@ %p\n' 2>/dev/null | sort -rn | awk '{print $2}')
+    for ((i = 2; i < ${#nm_entries[@]}; i++)); do
+      if [ "${DRY_RUN}" = true ]; then
+        log "DRY-RUN" "Would prune old nm-cache: ${nm_entries[$i]}"
+      else
+        rm -rf -- "${nm_entries[$i]}" && log "OK" "Pruned old nm-cache: ${nm_entries[$i]}" || true
+      fi
+    done
+  fi
+done
 
 # 7. 系统 / 分区缓存 (/var/tmp 遗留、systemd journal、apt 缓存)
 log "INFO" "--- Step 7: Root (/) temp files, journal vacuum & apt cache ---"

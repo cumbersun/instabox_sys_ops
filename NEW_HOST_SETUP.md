@@ -16,6 +16,7 @@
 | **`system-ops-disk-monitor.timer`** | ✅ 开启 | ✅ 开启 | 可共用同一个飞书 Webhook，告警自带主机名区分 |
 | **`claude-to-im`（飞书桥接）** | ✅ 运行（应用 A） | ⚠️ 按需（**必须新建独立应用 B**） | **严禁两台共用同一个飞书 App ID/Secret**，长连接会互踢 |
 | **`multica-daemon` + `multica-gc`** | ✅ 开启 | ⚠️ 按需（**必须独立 `daemon.id`**） | 克隆机必须删 `~/.multica/daemon.id` 重注册；注意共享 AI 额度 |
+| **`magpie-gateway.service`（本地 `:3425` 网关）** | ⚠️ 按需 | ⚠️ 按需 | 仅监听本机 `127.0.0.1:3425`，无跨机冲突；OpenCode/Codex 走 `magpie` 时必须常驻，否则报 `ECONNREFUSED` |
 | **`shiphelm-automerge.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会导致并发合入冲突与重复评论 |
 | **`shiphelm-lark-notify.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会导致飞书群重复刷通知 |
 | **`shiphelm-arch-evolve.timer`** | ✅ 开启 | ❌ **禁止开启** | 双活会创建重复优化分支 |
@@ -200,6 +201,45 @@ InstaBox Free 机器默认空闲 30 分钟自动休眠且存在 8 小时运行�
 3. **（按需备选）复用方案下的 ShipHelm Webhook 联动说明**：
    - 方案 A 默认**不做机器过滤**：2 号机器唤醒/轮转时可能顺带触发一次 ShipHelm 的 MultiCA Dispatcher 巡检（由 MultiCA 侧去重与空队列保护兜底），ShipHelm 收到 `task-todo` 时也会顺带唤醒所有已配账号。
    - 若后续需要消除跨机联动，可在 Worker 新增 Variable `SHIPHELM_ACCOUNT=1`（及可选 `SHIPHELM_MACHINE=mydev`），在 `worker.js` 的 `handleGitHubWebhook` 与 `maybeSweepBacklog` 中按 `a.account` / `m.account` 与 `m.machine` 做过滤，或直接切换为方案 B。
+   - 本仓已内置多项目 Git 部署版 Worker（支持 `ShipHelm` + `FamilyUp` 双路由），配置与 Secrets 清单见 [cf-worker/README.md](./cf-worker/README.md)。
+
+### 步骤 7：部署 `magpie` 本地网关常驻服务与 OpenCode / Codex 路由
+
+无桌面 InstaBox 云主机不会自动启动 `magpie`（`magpie autostart` 仅针对桌面菜单栏）。若 `127.0.0.1:3425` 未监听：
+- OpenCode 调用 `magpie` provider 时会直接报 `Cannot connect to API: ECONNREFUSED`；
+- Codex 若曾接入 `magpie`（`model_provider = "magpie"`），会反复卡在 `Reconnecting... waiting for network`。
+
+1. **配置 `systemd --user` 常驻网关**（依赖已开启 `Linger=yes`；若本仓克隆在 `/data/home/codes/instabox_sys_ops`，请将命令中的 `~/system_ops/` 替换为对应路径）：
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   cp ~/system_ops/systemd/magpie-gateway.service ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user enable --now magpie-gateway.service
+   # 验收（服务状态、3425 监听与模型列表）
+   systemctl --user is-active magpie-gateway.service
+   ss -tlnp | grep 3425
+   curl -sS -H "Authorization: Bearer magpie" http://127.0.0.1:3425/v1/models | head -c 300
+   ```
+   日常排障可使用 `systemctl --user restart|stop magpie-gateway.service` 与 `journalctl --user -u magpie-gateway.service -n 50 --no-pager`（注意日志中可能包含临时 Web 登录 Key，分享前务必脱敏）。
+
+2. **设置 OpenCode 默认模型并做无头冒烟验证**：
+   ```bash
+   # 使用 CLI 设置（自动向 ~/.config/opencode/opencode.json 写入 magpie/... 完整前缀）
+   magpie opencode nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b
+   magpie opencode
+   # 无头冒烟验证
+   opencode run "Reply with the single word: pong"
+   ```
+   - 避坑：切勿手改 `~/.config/opencode/opencode.json` 写入不带 `magpie/` 前缀的裸模型名（如 `"deepseek-v4.1-flash"`），否则无头 `opencode run` 或 MultiCA 调用可能匹配失败；统一通过 `magpie opencode <provider/model>` 修改。
+
+3. **Codex 路由排查与断开 `magpie`**：
+   - 若 Codex 需要使用官方 ChatGPT 登录直连（或遇到 `Reconnecting... waiting for network`），可执行：
+     ```bash
+     magpie codex disconnect
+     ```
+   - 执行后核对 `~/.codex/config.toml`，确认已移除 `model_provider = "magpie"`、`openai_base_url` 与 `127.0.0.1:3425` 相关配置（保留官方登录态 `~/.codex/auth.json`）。
+
+4. **安全红线**：严禁将 `~/.config/magpie/providers.json`、`logins.json`、`~/.config/opencode/opencode.json` 中的凭据或含临时 Web 登录 Key 的 `journalctl` 输出提交到 Git 仓库或公开 Issue/PR。
 
 ---
 

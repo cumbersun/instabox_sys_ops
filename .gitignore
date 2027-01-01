@@ -2,3 +2,6 @@ logs/
 .disk_cleanup.lock
 .disk_monitor.lock
 *.log
+__pycache__/
+*.pyc
+.pytest_cache/

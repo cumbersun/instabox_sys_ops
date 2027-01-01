@@ -1,0 +1,9 @@
+[Unit]
+Description=FamilyUp 0-token PR AutoMerge Gate (multica-kit)
+After=multica-daemon.service
+
+[Service]
+Type=oneshot
+Environment="PATH=/data/home/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=%h/.config/familyup/automation.env
+ExecStart=/data/home/.local/bin/multica-automerge apply --config /data/home/codes/familyup/docs/automation/autopilot.json --json

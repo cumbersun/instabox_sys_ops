@@ -1,0 +1,10 @@
+[Unit]
+Description=FamilyUp Lark Automation Notifier (multica-kit)
+After=network-online.target multica-daemon.service
+
+[Service]
+Type=oneshot
+Environment="PATH=/data/home/.local/bin:/usr/local/bin:/usr/bin:/bin"
+EnvironmentFile=%h/.config/familyup/automation.env
+EnvironmentFile=%h/.config/familyup/lark-notify.env
+ExecStart=/data/home/.local/bin/multica-lark-notify --config /data/home/codes/familyup/docs/automation/autopilot.json

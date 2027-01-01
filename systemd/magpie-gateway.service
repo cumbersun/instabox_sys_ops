@@ -1,0 +1,15 @@
+[Unit]
+Description=Magpie local LLM gateway (headless)
+After=network-online.target
+ConditionPathExists=%h/.local/bin/magpie
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/data/home/.local/bin/magpie web --no-open --gateway
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

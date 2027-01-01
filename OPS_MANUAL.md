@@ -28,7 +28,7 @@
    - `/data/swapfile`（3.0G 活跃 Swap，绝对禁止直接 `rm`）
    - Docker 运行中容器、镜像与数据卷（如 `shiphelm-postgres-1`、`shiphelm-redis-1`、`shiphelm_postgres_data`）
    - 正在运行的 `claude-to-im` 桥接实例：`/data/home/.codex/skills/claude-to-im` 与 `/data/home/.claude-to-im`
-   - 关键 CLI 工具：`/data/home/.local/bin/agy`、`/data/home/.local/bin/magpie`
+   - 关键 CLI 工具与本地网关配置：`/data/home/.local/bin/agy`、`/data/home/.local/bin/magpie`、`/data/home/.config/magpie/`（Provider 与登录配置）、`/data/home/.config/opencode/opencode.json`
 3. **代码与未合入工作区**：
    - 主仓库 `/data/home/shiphelm`（必须保持在 `main` 分支）与 `/data/home/familyup`
    - 任何尚未核对合并状态的 `git worktree`（特别是含未推送本地 commit 或由 `multica daemon` 管理的活跃 worktree）

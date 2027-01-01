@@ -212,6 +212,21 @@ class TestMulticaKit(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(reason, "rejected_after_latest_merge")
 
+    def test_resolve_reviewing_label_state_self_heals_doing_and_blocks_failed(self) -> None:
+        self.assertEqual(automerge.resolve_reviewing_label_state({"task-reviewing"}), (True, False, "ok"))
+        self.assertEqual(
+            automerge.resolve_reviewing_label_state({"task-agent-doing"}),
+            (True, True, "self_heal_from_doing"),
+        )
+        self.assertEqual(
+            automerge.resolve_reviewing_label_state({"task-agent-doing", "task-blocked"}),
+            (False, False, "issue_label_blocked_or_failed"),
+        )
+        self.assertEqual(
+            automerge.resolve_reviewing_label_state({"task-todo"}),
+            (False, False, "issue_label_pending_reviewing"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

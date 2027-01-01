@@ -46,6 +46,22 @@ TRANSIENT_ERR_RE = re.compile(
 )
 
 
+def resolve_reviewing_label_state(iss_labels: set[str]) -> tuple[bool, bool, str]:
+    """Check whether GitHub Issue labels permit automerge after dual-trust Verifier PASS.
+
+    Returns ``(ok, needs_label_sync, reason)``. If Verifier posted dual-trust PASS
+    and MultiCA is already ``in_review`` but forgot to flip ``task-agent-doing`` to
+    ``task-reviewing``, deterministically self-heal the label.
+    """
+    if "task-blocked" in iss_labels or "task-failed" in iss_labels:
+        return False, False, "issue_label_blocked_or_failed"
+    if "task-reviewing" in iss_labels:
+        return True, False, "ok"
+    if "task-agent-doing" in iss_labels:
+        return True, True, "self_heal_from_doing"
+    return False, False, "issue_label_pending_reviewing"
+
+
 def _load_state(path: pathlib.Path) -> dict[str, Any]:
     if not path.exists():
         return {"pending_dispatch_prs": [], "pr_mobile_ui_cache": {}}
@@ -237,8 +253,9 @@ def plan_automerge(cfg: AutopilotConfig, state: dict[str, Any]) -> dict[str, Any
             results.append({"pr": pr_num, "gh_issue": gh_num, "action": "skip", "reason": pass_reason})
             continue
 
-        if "task-reviewing" not in iss_labels:
-            results.append({"pr": pr_num, "gh_issue": gh_num, "action": "skip", "reason": "issue_label_pending_reviewing"})
+        lbl_ok, sync_reviewing_label, lbl_reason = resolve_reviewing_label_state(iss_labels)
+        if not lbl_ok:
+            results.append({"pr": pr_num, "gh_issue": gh_num, "action": "skip", "reason": lbl_reason})
             continue
 
         # Fetch full paginated changed_files (needed for Gate 4 migration check + Gate 6 + Gate 7)
@@ -265,6 +282,7 @@ def plan_automerge(cfg: AutopilotConfig, state: dict[str, Any]) -> dict[str, Any
                 "head_sha": head_sha,
                 "action": "degrade_block" if prior_fails + 1 >= 2 else "degrade_rework",
                 "reason": "migration_behind_new_main_migration" if migration_stale else f"dirty:{merge_state}",
+                "sync_reviewing_label": sync_reviewing_label,
             })
             continue
 
@@ -291,6 +309,7 @@ def plan_automerge(cfg: AutopilotConfig, state: dict[str, Any]) -> dict[str, Any
                 "action": "awaiting_human_merge_approval",
                 "priority": priority,
                 "sensitive_files": sensitive_hits[:10],
+                "sync_reviewing_label": sync_reviewing_label,
             })
             continue
 
@@ -304,6 +323,7 @@ def plan_automerge(cfg: AutopilotConfig, state: dict[str, Any]) -> dict[str, Any
                     "url": pr.get("url"),
                     "action": "mobile_uat_wip_cap_reached",
                     "wip_issues": sorted(wip_mobile_issues),
+                    "sync_reviewing_label": sync_reviewing_label,
                 })
                 continue
 
@@ -315,6 +335,7 @@ def plan_automerge(cfg: AutopilotConfig, state: dict[str, Any]) -> dict[str, Any
             "head_sha": head_sha,
             "touches_mobile_ui": cfg.touches_mobile_ui(changed_files),
             "action": "merge",
+            "sync_reviewing_label": sync_reviewing_label,
         })
 
     return {
@@ -344,6 +365,15 @@ def apply_automerge(cfg: AutopilotConfig, *, dry_run: bool = False) -> dict[str,
 
         for item in plan["results"]:
             act = item["action"]
+            if not dry_run and item.get("sync_reviewing_label") and act in {
+                "awaiting_human_merge_approval",
+                "mobile_uat_wip_cap_reached",
+                "merge",
+            }:
+                gh_cmd(
+                    cfg.repo,
+                    ["issue", "edit", str(item["gh_issue"]), "--remove-label", "task-agent-doing", "--add-label", "task-reviewing"],
+                )
             if act == "awaiting_human_merge_approval":
                 if not dry_run:
                     _emit_lark_event(
@@ -386,10 +416,12 @@ def apply_automerge(cfg: AutopilotConfig, *, dry_run: bool = False) -> dict[str,
                 gh_cmd(cfg.repo, ["issue", "comment", str(item["gh_issue"]), "--body", msg])
                 multica_cmd(["issue", "comment", "add", item["mc_id"], "--content", msg], workspace_id=ws)
                 if act == "degrade_block":
-                    gh_cmd(cfg.repo, ["issue", "edit", str(item["gh_issue"]), "--remove-label", "task-reviewing", "--add-label", "task-blocked"])
+                    remove_lbl = "task-agent-doing" if item.get("sync_reviewing_label") else "task-reviewing"
+                    gh_cmd(cfg.repo, ["issue", "edit", str(item["gh_issue"]), "--remove-label", remove_lbl, "--add-label", "task-blocked"])
                     multica_cmd(["issue", "update", item["mc_id"], "--status", "blocked"], workspace_id=ws)
                 else:
-                    gh_cmd(cfg.repo, ["issue", "edit", str(item["gh_issue"]), "--remove-label", "task-reviewing", "--add-label", "task-agent-doing"])
+                    if not item.get("sync_reviewing_label"):
+                        gh_cmd(cfg.repo, ["issue", "edit", str(item["gh_issue"]), "--remove-label", "task-reviewing", "--add-label", "task-agent-doing"])
                     multica_cmd(["issue", "update", item["mc_id"], "--status", "in_progress"], workspace_id=ws)
                 executed.append(item)
                 continue

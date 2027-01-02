@@ -69,9 +69,12 @@ def send_hi(clients):
     for client in clients:
         try:
             print(f"Sending hi via {client}", flush=True)
+            env = os.environ.copy()
+            if client == "agy":
+                env.setdefault("SSH_CLIENT", "1")
             subprocess.run(
                 [client, *CLIENT_COMMANDS[client]], stdin=subprocess.DEVNULL,
-                timeout=300, check=True,
+                env=env, timeout=300, check=True,
             )
         except (OSError, subprocess.SubprocessError) as error:
             print(f"{client}: {error}", file=sys.stderr, flush=True)
